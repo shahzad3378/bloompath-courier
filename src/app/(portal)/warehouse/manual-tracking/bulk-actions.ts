@@ -26,16 +26,23 @@ export type ManualTrackingBulkState = {
   rows: ManualTrackingBulkRow[];
 };
 
-const cell = (value: unknown) => value instanceof Date
+const cell = (value: unknown) => value instanceof Date && Number.isFinite(value.getTime())
   ? value.toISOString()
   : String(value ?? "").replace(/^\uFEFF/, "").trim();
 
-export async function bulkRecordManualTrackingAction(
-  _previous: ManualTrackingBulkState,
-  form: FormData,
-): Promise<ManualTrackingBulkState> {
-  await requireProfile(roles);
-  const fail = (message: string): ManualTrackingBulkState => ({ status: "error", message, rows: [] });
+type Entry = {
+  row: number;
+  trackingNumber: string;
+  status: string;
+  occurredAt: unknown;
+  timeZone: string;
+  duplicate: boolean;
+};
+
+export async function prepareTrackingUpload(form: FormData) {
+  const profile = await requireProfile(roles);
+  const fail = (message: string) => ({ error: message } as const);
+  if (!profile.organization_id) return fail("No courier account linked.");
   const file = form.get("file");
   if (!(file instanceof File) || !file.size) return fail("Choose a non-empty Excel or CSV file.");
   if (file.size > maxBytes) return fail("The file must be 5 MB or smaller.");
@@ -69,9 +76,20 @@ export async function bulkRecordManualTrackingAction(
   const counts = new Map<string, number>();
   for (const record of parsed) if (record.trackingNumber) counts.set(record.trackingNumber, (counts.get(record.trackingNumber) ?? 0) + 1);
 
+  return {
+    organization: profile.organization_id,
+    entries: parsed.map(record => ({
+      ...record, duplicate: (counts.get(record.trackingNumber) ?? 0) > 1,
+    })),
+  };
+}
+
+export async function saveTrackingBatch(organization: string, parsed: Entry[]): Promise<ManualTrackingBulkState> {
   const profile = await requireProfile(roles);
-  if (!profile.organization_id) return fail("This account is not linked to a courier company.");
-  const awbs = [...new Set(parsed.map((record) => record.trackingNumber).filter(Boolean))];
+  const fail = (message: string): ManualTrackingBulkState => ({ status: "error", message, rows: [] });
+  if (!organization || profile.organization_id !== organization) return fail("Courier account changed.");
+  if (!Array.isArray(parsed) || !parsed.length || parsed.length > 5) return fail("Invalid batch size.");
+  const awbs = [...new Set(parsed.map(record => record.trackingNumber).filter(n => n && n.length <= 40))];
   const supabase = await createClient();
   const { data: shipments, error: shipmentError } = awbs.length
     ? await supabase.from("shipments")
@@ -80,7 +98,7 @@ export async function bulkRecordManualTrackingAction(
       .in("tracking_number", awbs)
       .is("deleted_at", null)
     : { data: [], error: null };
-  if (shipmentError) return fail("Shipments could not be checked. Try the upload again.");
+  if (shipmentError) return fail("Shipments could not be checked. This batch was not submitted.");
   const shipmentByAwb = new Map((shipments ?? []).map((shipment) => [shipment.tracking_number, shipment]));
   const rows: ManualTrackingBulkRow[] = [];
 
@@ -88,8 +106,8 @@ export async function bulkRecordManualTrackingAction(
     const { row, trackingNumber, status, occurredAt } = record;
     const result = (ok: boolean, message: string) => rows.push({ row, trackingNumber, status, ok, message });
     if (!trackingNumber || trackingNumber.length < 3 || trackingNumber.length > 40) { result(false, "Enter a valid AWB."); continue; }
-    if ((counts.get(trackingNumber) ?? 0) > 1) { result(false, "This AWB appears more than once in the file; keep one row per AWB."); continue; }
-    if (!manualTrackingStatuses.includes(status as CustomerTrackingStatus)) { result(false, "Use a status code from the template instructions."); continue; }
+    if (record.duplicate || parsed.some(other => other !== record && other.trackingNumber === trackingNumber)) { result(false, "This AWB appears more than once in the file; keep one row per AWB."); continue; }
+    if (!manualTrackingStatuses.some(code => code === status)) { result(false, "Use a status code from the template instructions."); continue; }
     if (!occurredAt) { result(false, "Enter the status date/time as YYYY-MM-DDTHH:mm."); continue; }
     const shipment = shipmentByAwb.get(trackingNumber);
     if (!shipment) { result(false, "AWB was not found in this courier account."); continue; }

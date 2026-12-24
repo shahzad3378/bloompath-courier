@@ -85,7 +85,7 @@ export default async function ShipmentDetailsPage({
     !["delivered","returned_to_shipper","cancelled"].includes(shipment.customer_tracking_status ?? "");
   const partnerNextStep = partnerSteps.find(step => !partnerCompleted.has(step));
   const partnerMayRecord = partnerTrackingEnabled && partnerCompleted.has("customs_clearance_completed_warehouse_scanned") &&
-    !["out_for_delivery","delivered","undelivered","return_initiated","returned_to_shipper"].some(status => partnerCompleted.has(status));
+    !(["out_for_delivery","delivered","undelivered","return_initiated","returned_to_shipper"] as const).some(status => partnerCompleted.has(status));
   const manualPodEvents = trackingEvents.filter(event => event.status === "delivered" && event.proof_path);
   const manualPodsWithProof = await Promise.all(manualPodEvents.map(async event => {
     const { data: signed } = await supabase.storage.from("delivery-proofs").createSignedUrl(event.proof_path!, 3600);
