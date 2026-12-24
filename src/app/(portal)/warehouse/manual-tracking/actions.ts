@@ -2,6 +2,7 @@
 
 import { randomUUID } from "node:crypto";
 
+import { canonicalReason } from "@/lib/manual-reasons";
 import { revalidatePath } from "next/cache";
 import { requireProfile } from "@/lib/auth";
 import { customerTrackingLabels, manualTrackingStatuses, type CustomerTrackingStatus } from "@/lib/customer-tracking";
@@ -60,6 +61,11 @@ export async function recordManualTrackingAction(
   const status = String(formData.get("status") ?? "") as CustomerTrackingStatus;
   const timeZone = String(formData.get("time_zone") ?? "");
   const occurredAtInput = String(formData.get("occurred_at") ?? "");
+  const reason = status === "undelivered" ? canonicalReason(String(formData.get("reason") ?? "")) : undefined;
+  const remarks = reason ? String(formData.get("remarks") ?? "").trim() : "";
+  if (status === "undelivered" && !reason) return { status: "error", message: "Select a valid undelivered reason." };
+  if (reason === "Other" && !remarks) return { status: "error", message: "Enter remarks for Other." };
+  if (remarks.length > 500) return { status: "error", message: "Use up to 500 characters for remarks." };
   const pod = formData.get("pod");
   const hasPod = pod instanceof File && pod.size > 0;
   if (tracking.length < 3 || tracking.length > 40) return { status: "error", message: "Scan or enter a valid AWB number." };
@@ -166,6 +172,8 @@ export async function recordManualTrackingAction(
     organization_id: profile.organization_id,
     status,
     source: "manual",
+    manual_reason: reason ?? null,
+    manual_remarks: remarks || null,
     recorded_by: profile.id,
     created_at: occurredAt,
     proof_path: proofPath,
@@ -200,5 +208,5 @@ export async function recordManualTrackingAction(
     : "";
   const podMessage = proofPath ? " POD uploaded and linked to this shipment." : "";
   const terminalMessage = status === "delivered" ? " This shipment is complete; no further tracking updates can be added." : "";
-  return { status: "success", message: `${tracking} updated to ${customerTrackingLabels[status]}.${podMessage} Customer tracking has been refreshed.${warehouseMessage}${terminalMessage}` };
+  return { status: "success", message: `${tracking} updated to ${customerTrackingLabels[status]}${reason ? " – " + reason : ""}.${podMessage} Customer tracking has been refreshed.${warehouseMessage}${terminalMessage}` };
 }

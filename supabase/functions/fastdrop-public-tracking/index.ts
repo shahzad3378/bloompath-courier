@@ -111,7 +111,7 @@ Deno.serve(async (request: Request) => {
     if (!shipment) return response({ error: "Shipment not found. Check the tracking number and try again." }, 404, origin);
 
     const eventParams = new URLSearchParams({
-      select: "status,created_at",
+      select: "status,created_at,manual_reason",
       organization_id: `eq.${FASTDROP_ORG_ID}`,
       shipment_id: `eq.${shipment.id}`,
       order: "created_at.desc,id.desc",
@@ -139,7 +139,7 @@ Deno.serve(async (request: Request) => {
       }).reverse();
     const events = warehouseEvents
       .filter((event) => typeof event.status === "string")
-      .map((event) => ({ status: labelFor(event.status), timestamp: event.created_at }))
+      .map((event) => ({ status: event.status === "undelivered" && event.manual_reason ? "Undelivered – " + event.manual_reason : labelFor(event.status), timestamp: event.created_at }))
       .filter((event, index, list) => event.status === "Shipment booked" || index === 0 || event.status !== list[index - 1].status);
 
     // Late pre-delivery updates remain in the audit table but must not reopen

@@ -40,7 +40,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     supabase.from("shipments").select("id", { count: "exact", head: true }).is("deleted_at", null).or("customer_tracking_status.eq.undelivered,and(customer_tracking_status.is.null,status.eq.undelivered)"),
     supabase.from("shipments").select("id", { count: "exact", head: true }).is("deleted_at", null).or("customer_tracking_status.eq.return_initiated,and(customer_tracking_status.is.null,status.eq.return_initiated)"),
     supabase.from("shipments").select("cod_amount").is("deleted_at", null).eq("status", "delivered").gte("delivered_at", startIso).lt("delivered_at", endIso),
-    supabase.from("shipments").select("id, tracking_number, consignee_name, consignee_city, cod_amount, currency, status, customer_tracking_status, booked_at").is("deleted_at", null).gte("booked_at", startIso).lt("booked_at", endIso).order("created_at", { ascending: false }).limit(5),
+    supabase.from("shipments").select("id, tracking_number, consignee_name, consignee_city, cod_amount, currency, status, customer_tracking_status, manual_reason, booked_at").is("deleted_at", null).gte("booked_at", startIso).lt("booked_at", endIso).order("created_at", { ascending: false }).limit(5),
     supabase.from("shipments").select("booked_at").is("deleted_at", null).gte("booked_at", startIso).lt("booked_at", endIso).order("booked_at", { ascending: true }),
     supabase.from("driver_locations").select(`driver_id,is_online,recorded_at,driver:profiles!driver_locations_driver_id_fkey(full_name,email)`).eq("organization_id", profile.organization_id).order("recorded_at", { ascending: false }).limit(6),
   ]);

@@ -11,12 +11,13 @@ import { inferTrackingTimeZone, isTrackingTimeZone, trackingDateCellToLocal, typ
 const roles = ["super_admin", "operations_admin", "warehouse_staff"] as const;
 const maxBytes = 5 * 1024 * 1024;
 const maxRows = 500;
-const headers = ["tracking_number", "status", "occurred_at", "time_zone"] as const;
+const headers = ["tracking_number", "status", "occurred_at", "time_zone", "reason", "remarks"] as const;
 
 export type ManualTrackingBulkRow = {
   row: number;
   trackingNumber: string;
   status: string;
+  reason?: string;
   ok: boolean;
   message: string;
 };
@@ -36,6 +37,8 @@ type Entry = {
   status: string;
   occurredAt: unknown;
   timeZone: string;
+  reason: string;
+  remarks: string;
   duplicate: boolean;
 };
 
@@ -71,6 +74,8 @@ export async function prepareTrackingUpload(form: FormData) {
     trackingNumber: cell(values[columns.get("tracking_number") ?? -1]).toUpperCase(),
     status: cell(values[columns.get("status") ?? -1]).toLowerCase(),
     occurredAt: values[columns.get("occurred_at") ?? -1],
+    reason: cell(values[columns.get("reason") ?? -1]),
+    remarks: cell(values[columns.get("remarks") ?? -1]),
     timeZone: cell(values[columns.get("time_zone") ?? -1]),
   }));
   const counts = new Map<string, number>();
@@ -104,7 +109,7 @@ export async function saveTrackingBatch(organization: string, parsed: Entry[]): 
 
   for (const record of parsed) {
     const { row, trackingNumber, status, occurredAt } = record;
-    const result = (ok: boolean, message: string) => rows.push({ row, trackingNumber, status, ok, message });
+    const result = (ok: boolean, message: string) => rows.push({ row, trackingNumber, status, reason: record.reason, ok, message });
     if (!trackingNumber || trackingNumber.length < 3 || trackingNumber.length > 40) { result(false, "Enter a valid AWB."); continue; }
     if (record.duplicate || parsed.some(other => other !== record && other.trackingNumber === trackingNumber)) { result(false, "This AWB appears more than once in the file; keep one row per AWB."); continue; }
     if (!manualTrackingStatuses.some(code => code === status)) { result(false, "Use a status code from the template instructions."); continue; }
@@ -123,6 +128,8 @@ export async function saveTrackingBatch(organization: string, parsed: Entry[]): 
     const rowForm = new FormData();
     rowForm.set("tracking_number", trackingNumber);
     rowForm.set("status", status);
+    rowForm.set("reason", record.reason || "");
+    rowForm.set("remarks", record.remarks || "");
     rowForm.set("occurred_at", localDateTime);
     rowForm.set("time_zone", zone);
     // Intentionally omit POD: delivered rows can be recorded without a photo.

@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useEffect, useRef, useState } from "react";
+import { manualReasons } from "@/lib/manual-reasons";
 import { LoaderCircle, ScanLine } from "lucide-react";
 import { recordManualTrackingAction, lookupManualTrackingTimeZoneAction, type ManualTrackingState } from "@/app/(portal)/warehouse/manual-tracking/actions";
 import { customerTrackingLabels, manualTrackingStatuses } from "@/lib/customer-tracking";
@@ -10,6 +11,8 @@ const initialState: ManualTrackingState = { status: "idle", message: "" };
 
 export function ManualTrackingUpdateForm({ defaultDateTime, defaultTrackingNumber = "" }: { defaultDateTime: string; defaultTrackingNumber?: string }) {
   const [state, action, pending] = useActionState(recordManualTrackingAction, initialState);
+  const [reason, setReason] = useState("");
+  const [remarks, setRemarks] = useState("");
   const [selectedStatus, setSelectedStatus] = useState<(typeof manualTrackingStatuses)[number]>(manualTrackingStatuses[0]);
   const [occurredAt, setOccurredAt] = useState(defaultDateTime);
   const [timeZone, setTimeZone] = useState<TrackingTimeZone>("Asia/Dubai");
@@ -46,6 +49,7 @@ export function ManualTrackingUpdateForm({ defaultDateTime, defaultTrackingNumbe
 
   useEffect(() => {
     if (state.status === "success") {
+      setReason(""); setRemarks("");
       if (awbRef.current) awbRef.current.value = "";
       const podInput = formRef.current?.querySelector<HTMLInputElement>('input[name="pod"]');
       if (podInput) podInput.value = "";
@@ -77,9 +81,20 @@ export function ManualTrackingUpdateForm({ defaultDateTime, defaultTrackingNumbe
       }} /></label>
       <label><span className="mb-2 block text-xs font-semibold text-[#526159]">Tracking status</span><select name="status" value={selectedStatus} onChange={(event) => {
         const status = event.target.value as (typeof manualTrackingStatuses)[number];
-        setSelectedStatus(status);
+        setReason(""); setRemarks(""); setSelectedStatus(status);
         if (awbRef.current?.value && !manuallySelectedTimeZone.current) void detectTimeZone(awbRef.current.value, status);
       }} required className="bp-input h-12 w-full"><option value="" disabled>Select status</option>{manualTrackingStatuses.map((status) => <option key={status} value={status}>{customerTrackingLabels[status]}</option>)}</select></label>
+      {selectedStatus === "undelivered" && <>
+        <label className="text-xs font-semibold">Undelivered reason *
+          <select name="reason" required value={reason} onChange={e => setReason(e.target.value)} className="bp-input mt-2 h-12 w-full">
+            <option value="">Select reason</option>
+            {manualReasons.map(item => <option key={item}>{item}</option>)}
+          </select>
+        </label>
+        <label className="text-xs font-semibold">Internal remarks {reason === "Other" ? "*" : "(optional)"}
+          <textarea name="remarks" required={reason === "Other"} maxLength={500} value={remarks} onChange={e => setRemarks(e.target.value)} className="bp-input mt-2 w-full" placeholder="Next attempt or delivery instructions" />
+        </label>
+      </>}
       {selectedStatus === "delivered" ? <label className="sm:col-span-2"><span className="mb-2 block text-xs font-semibold text-[#526159]">Proof of delivery photo · optional</span><input name="pod" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" className="bp-input w-full py-2 file:mr-3 file:rounded-lg file:border-0 file:bg-[#13734b] file:px-3 file:py-2 file:text-xs file:font-bold file:text-white" /><span className="mt-1 block text-[11px] font-normal text-[#74827b]">Optional · JPG, PNG or WebP up to 5 MB. Leave empty if no POD is available.</span></label> : null}
       <label><span className="mb-2 block text-xs font-semibold text-[#526159]">Scan time zone</span><select name="time_zone" value={timeZone} onChange={(event) => {
         const nextTimeZone = event.target.value;

@@ -40,7 +40,7 @@ export default async function ShipmentDetailsPage({
   ] = await Promise.all([
     supabase.from("shipments").select("*").eq("id", id).maybeSingle(),
 
-    isCustomer ? supabase.from("customer_tracking_events").select("id, status, created_at, proof_path").eq("shipment_id", id).order("created_at", { ascending: true }).order("id", { ascending: true }) : supabase
+    isCustomer ? supabase.from("customer_tracking_events").select("id, status, created_at, proof_path, manual_reason").eq("shipment_id", id).order("created_at", { ascending: true }).order("id", { ascending: true }) : supabase
       .from("shipment_events")
       .select("id, event_type, previous_status, new_status, notes, created_at")
       .eq("shipment_id", id)
@@ -51,7 +51,7 @@ export default async function ShipmentDetailsPage({
       .select("id, shipment_id, attempt_number, outcome, undelivered_reason, notes, proof_path, performed_by, created_at")
       .eq("shipment_id", id)
       .order("attempt_number", { ascending: true }),
-    supabase.from("customer_tracking_events").select("id, status, created_at, proof_path").eq("shipment_id", id).order("created_at", { ascending: true }).order("id", { ascending: true }),
+    supabase.from("customer_tracking_events").select("id, status, created_at, proof_path, manual_reason").eq("shipment_id", id).order("created_at", { ascending: true }).order("id", { ascending: true }),
     resolveOrganizationCurrency(supabase, profile.organization_id!),
   ]);
   if (!data) notFound();
@@ -59,7 +59,7 @@ export default async function ShipmentDetailsPage({
   if (trackingError) throw new Error("International tracking scans could not be loaded.");
   const shipment = data as Shipment;
   const events = isCustomer
-    ? ((eventData ?? []) as unknown as CustomerTrackingEvent[]).map(event => ({ id: event.id, event_type: "status_changed", previous_status: null, new_status: null, notes: customerEventLabel(event.status), created_at: event.created_at }))
+    ? ((eventData ?? []) as unknown as CustomerTrackingEvent[]).map(event => ({ id: event.id, event_type: "status_changed", previous_status: null, new_status: null, notes: customerEventLabel(event.status, event.manual_reason), created_at: event.created_at }))
     : (eventData ?? []) as ShipmentEvent[];
   const trackingEvents = (trackingData ?? []) as unknown as CustomerTrackingEvent[];
   const completedMilestones = new Map<InternationalTrackingMilestone, string>();
@@ -78,6 +78,10 @@ export default async function ShipmentDetailsPage({
       : null;
   const mayRecordInternationalMilestone = !shipment.deleted_at && isInternationalShipment && internalRoles.includes(profile.role);
   const partnerSteps = ["handed_over_to_sorting_hub", "scanned_at_sort_hub", "in_transit_to_destination_sorting_hub"] as const;
+  const attemptsWithReason = trackingEvents.filter(e => e.status === "undelivered" && e.manual_reason);
+  const { data: staffNotes } = attemptsWithReason.length && internalRoles.includes(profile.role)
+    ? await supabase.from("manual_tracking_notes").select("event_id,remarks").in("event_id", attemptsWithReason.map(e => e.id))
+    : { data: [] };
   const partnerCompleted = new Set(trackingEvents.map(event => event.status));
   const { data: partnerLinks } = await supabase.from("third_party_shipment_links").select("shipment_id").eq("shipment_id", id).limit(1);
   const partnerTrackingEnabled = Boolean(partnerLinks?.length) && internalRoles.some(role => role === profile.role) && !shipment.deleted_at &&
@@ -115,8 +119,16 @@ export default async function ShipmentDetailsPage({
       {notices.partnerTracking === "updated" ? <p role="status" className="mb-4 rounded-xl bg-[#ebf8f1] p-3 text-sm font-semibold text-[#176a47]">Partner sorting hub scan recorded.</p> : null}
       {notices.partnerTracking === "error" ? <p role="alert" className="mb-4 rounded-xl bg-[#fff1f1] p-3 text-sm font-semibold text-red-700">Could not record partner scan. Verify 3PL assignment and previous tracking events.</p> : null}
       {archived ? <div className="mb-5 rounded-xl border border-[#efc7c7] bg-[#fff1f1] px-4 py-3 text-sm text-[#8f3f3f]"><p className="flex items-center gap-2 font-bold"><Archive className="size-4" /> AWB archived {shipment.deleted_at ? formatDubaiDate(shipment.deleted_at) : ""}</p><p className="mt-1 text-xs">Reason: {shipment.delete_reason}</p></div> : null}
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><p className="text-sm font-semibold text-[#188459]">Shipment record</p><div className="mt-1 flex flex-wrap items-center gap-3"><h1 className="text-3xl font-bold tracking-[-0.035em] text-[#17231e]">{shipment.tracking_number}</h1>{archived ? <span className="rounded-full bg-[#f8e7e7] px-2.5 py-1 text-xs font-bold text-[#a13f3f]">Archived</span> : <StatusBadge status={shipment.status} customerStatus={isCustomer ? shipment.customer_tracking_status : null} />}</div><p className="mt-2 text-sm text-[#74827b]">Booked {formatDubaiDate(shipment.booked_at)} · {serviceLabels[shipment.service_type]}</p></div>{!archived ? <div className="flex flex-wrap gap-2"><Link href={`/print/shipments/${shipment.id}?format=4x6`} target="_blank" className="flex h-10 items-center gap-2 rounded-xl bg-[#13734b] px-4 text-sm font-bold text-white"><Printer className="size-4" /> Print 4×6</Link><Link href={`/print/shipments/${shipment.id}?format=a4`} target="_blank" className="flex h-10 items-center gap-2 rounded-xl border border-[#ccd9d2] bg-white px-4 text-sm font-bold text-[#405048]"><Printer className="size-4" /> Print A4</Link></div> : null}</div>
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><p className="text-sm font-semibold text-[#188459]">Shipment record</p><div className="mt-1 flex flex-wrap items-center gap-3"><h1 className="text-3xl font-bold tracking-[-0.035em] text-[#17231e]">{shipment.tracking_number}</h1>{archived ? <span className="rounded-full bg-[#f8e7e7] px-2.5 py-1 text-xs font-bold text-[#a13f3f]">Archived</span> : <StatusBadge status={shipment.status} reason={shipment.manual_reason} customerStatus={isCustomer || shipment.manual_reason ? shipment.customer_tracking_status : null} />}</div><p className="mt-2 text-sm text-[#74827b]">Booked {formatDubaiDate(shipment.booked_at)} · {serviceLabels[shipment.service_type]}</p></div>{!archived ? <div className="flex flex-wrap gap-2"><Link href={`/print/shipments/${shipment.id}?format=4x6`} target="_blank" className="flex h-10 items-center gap-2 rounded-xl bg-[#13734b] px-4 text-sm font-bold text-white"><Printer className="size-4" /> Print 4×6</Link><Link href={`/print/shipments/${shipment.id}?format=a4`} target="_blank" className="flex h-10 items-center gap-2 rounded-xl border border-[#ccd9d2] bg-white px-4 text-sm font-bold text-[#405048]"><Printer className="size-4" /> Print A4</Link></div> : null}</div>
 
+      {attemptsWithReason.length > 0 && !isCustomer && <section className="bp-panel space-y-2 p-5">
+        <h2 className="font-semibold">Undelivered attempts</h2>
+        {attemptsWithReason.map(e => {
+          const note = staffNotes?.find(n => n.event_id === e.id)?.remarks;
+          return <div key={e.id} className="text-sm"><strong>{customerEventLabel(e.status, e.manual_reason)}</strong> · {new Date(e.created_at).toISOString().replace("T"," ").slice(0,16)} UTC
+            {note && <p className="break-words">Internal remarks · {note}</p>}</div>;
+        })}
+      </section>}
       {!archived && internalRoles.includes(profile.role) ? <EditShipmentForm shipment={shipment} trackingEvents={trackingEvents} canCorrectTracking={["super_admin", "operations_admin"].includes(profile.role)} /> : null}
       <div className="mt-6 grid gap-5 xl:grid-cols-[1fr_360px]">
         <div className="space-y-5">

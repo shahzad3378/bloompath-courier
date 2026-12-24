@@ -73,6 +73,7 @@ export type Shipment = {
   fourth_attempt_authorized: boolean;
   fourth_attempt_authorized_at: string | null;
   fourth_attempt_authorized_by: string | null;
+  manual_reason?: string | null;
   last_undelivered_reason: string | null;
   deleted_at: string | null;
   deleted_by: string | null;

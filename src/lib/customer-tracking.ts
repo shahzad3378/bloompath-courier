@@ -33,14 +33,16 @@ export const manualTrackingStatuses = [
   "returned_to_shipper",
   "cancelled",
 ] as const satisfies readonly CustomerTrackingStatus[];
-export type CustomerTrackingEvent = { id: number; status: ShipmentStatus | CustomerTrackingStatus; created_at: string; proof_path?: string | null };
+export type CustomerTrackingEvent = { id: number; status: ShipmentStatus | CustomerTrackingStatus; created_at: string; manual_reason?: string | null; proof_path?: string | null };
 
 // Only canonical status labels enter customer output. Never display partner payloads or notes.
-export function customerStatusLabel(shipment: Pick<Shipment, "status" | "customer_tracking_status">) {
+export function customerStatusLabel(shipment: Pick<Shipment, "status" | "customer_tracking_status" | "manual_reason">) {
   const safe = shipment.customer_tracking_status;
+  if (safe === "undelivered" && shipment.manual_reason) return "Undelivered – " + shipment.manual_reason;
   return safe && Object.hasOwn(customerTrackingLabels, safe) ? customerTrackingLabels[safe] : statusLabels[shipment.status];
 }
-export function customerEventLabel(status: CustomerTrackingEvent["status"]) {
+export function customerEventLabel(status: CustomerTrackingEvent["status"], reason?: string | null) {
+  if (status === "undelivered" && reason) return "Undelivered – " + reason;
   return Object.hasOwn(customerTrackingLabels, status)
     ? customerTrackingLabels[status as CustomerTrackingStatus]
     : statusLabels[status as ShipmentStatus] || "Shipment status updated";
