@@ -6,6 +6,8 @@ type PublicTrackingPayload = {
   updatedAt?: unknown;
   events?: unknown;
   podUrl?: unknown;
+  brand?: unknown;
+  timeZone?: unknown;
 };
 
 function json(body: unknown, status = 200) {
@@ -34,7 +36,7 @@ export async function POST(request: Request) {
   try {
     const { url, publishableKey } = getSupabaseEnv();
     const upstream = await fetch(
-      `${url.replace(/\/$/, "")}/functions/v1/fastdrop-public-tracking`,
+      `${url.replace(/\/$/, "")}/functions/v1/courier-public-tracking`,
       {
         method: "POST",
         cache: "no-store",
@@ -51,6 +53,9 @@ export async function POST(request: Request) {
     const payload = await upstream.json().catch(() => null) as PublicTrackingPayload | null;
     if (upstream.status === 404) {
       return json({ error: "Shipment not found. Check the number and try again." }, 404);
+    }
+    if (upstream.status === 409) {
+      return json({ error: "Multiple shipments match. Enter the exact AWB instead." }, 409);
     }
     if (!upstream.ok || !payload || typeof payload.currentStatus !== "string") {
       return json({ error: "Tracking is temporarily unavailable. Please try again." }, 503);
@@ -91,6 +96,8 @@ export async function POST(request: Request) {
     return json({
       trackingNumber: typeof payload.trackingNumber === "string" ? payload.trackingNumber : trackingNumber,
       currentStatus,
+      brand: payload.brand === "FastDrop" ? "FastDrop" : "BloomPath Courier",
+      timeZone: payload.timeZone === "America/Toronto" ? "America/Toronto" : "Asia/Dubai",
       updatedAt: delivered?.timestamp ?? events[0]?.timestamp ?? (typeof payload.updatedAt === "string" ? payload.updatedAt : null),
       events,
       podUrl: typeof payload.podUrl === "string" && payload.podUrl.startsWith("https://") ? payload.podUrl : null,

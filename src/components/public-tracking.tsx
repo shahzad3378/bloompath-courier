@@ -11,6 +11,8 @@ type TrackingResult = {
   updatedAt: string | null;
   events: TrackingEvent[];
   podUrl?: string | null;
+  brand: "FastDrop" | "BloomPath Courier";
+  timeZone: "America/Toronto" | "Asia/Dubai";
 };
 
 const milestones: Array<{ label: string; icon: LucideIcon }> = [
@@ -72,7 +74,7 @@ export function PublicTracking() {
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [showHistory, setShowHistory] = useState(true);
-  const [timeZone, setTimeZone] = useState("America/Toronto");
+  const [timeZone, setTimeZone] = useState("Asia/Dubai");
   const inputRef = useRef<HTMLInputElement>(null);
   const activeRequest = useRef<AbortController | null>(null);
 
@@ -113,6 +115,7 @@ export function PublicTracking() {
         return;
       }
       setResult(payload);
+      setTimeZone(payload.timeZone);
       setShowHistory(true);
     } catch (caught) {
       if (caught instanceof DOMException && caught.name === "AbortError") return;
@@ -142,7 +145,7 @@ export function PublicTracking() {
       <header className="mx-auto flex w-full max-w-6xl items-center justify-between py-4 sm:py-5">
         <Link href="/" className="inline-flex items-center gap-3 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#13734b] focus-visible:ring-offset-2">
           <span className="grid size-10 place-items-center rounded-xl bg-[#10291f] text-white"><PackageCheck className="size-5" aria-hidden="true" /></span>
-          <span><span className="block text-sm font-extrabold tracking-tight text-[#17231e]">BloomPath Courier</span><span className="mt-0.5 block text-[11px] text-[#718078]">Shipment tracking</span></span>
+          <span><span className="block text-sm font-extrabold tracking-tight text-[#17231e]">{result?.brand ?? "BloomPath Courier"}</span><span className="mt-0.5 block text-[11px] text-[#718078]">Shipment tracking</span></span>
         </Link>
         <span className="hidden items-center gap-2 text-xs font-semibold text-[#53645b] sm:inline-flex"><span className="size-2 rounded-full bg-[#15905c]" />Customer tracking</span>
       </header>
@@ -156,7 +159,7 @@ export function PublicTracking() {
             </svg>
           </div>
           <div className="relative z-10">
-            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#71d5a5]">BloomPath Courier</p>
+            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#71d5a5]">{result?.brand ?? "BloomPath Courier"}</p>
             <h1 className="mt-1 text-2xl font-black tracking-tight sm:text-3xl">Track a Package</h1>
             <p className="mt-2 text-sm text-white/85">Enter an AWB or reference number to see the latest shipment updates.</p>
 
@@ -281,7 +284,7 @@ export function PublicTracking() {
       </section>
 
       <footer className="mx-auto mt-5 flex w-full max-w-6xl flex-col gap-2 px-1 text-center text-xs text-[#849188] sm:flex-row sm:items-center sm:justify-between sm:text-left">
-        <p>Fast Drop shipment updates are shown here.</p>
+        <p>{result ? `${result.brand} shipment updates are shown here.` : "Track BloomPath Courier and FastDrop shipments here."}</p>
         <p>Need help? Contact the sender who shared this tracking number.</p>
       </footer>
     </main>
