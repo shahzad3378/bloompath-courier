@@ -32,6 +32,52 @@ export const bulkShipmentHeaders = [
   "delivery_instructions",
 ] as const;
 
+/** UAE addresses use city/emirate and area, not Canadian province/postal fields. */
+export const uaeBulkShipmentHeaders = bulkShipmentHeaders.filter((header) =>
+  !(["sender_state_province", "sender_postal_code", "consignee_state_province", "consignee_postal_code"] as readonly string[]).includes(header),
+);
+
+export function getLocalBulkTemplate(countryCode: string) {
+  const isUae = countryCode === "AE";
+  const headers = isUae ? uaeBulkShipmentHeaders : bulkShipmentHeaders;
+  const sample: Partial<Record<(typeof bulkShipmentHeaders)[number], string>> = isUae ? {
+    reference_number: "EXAMPLE-UAE-001",
+    service_type: "standard",
+    payment_type: "cod",
+    sender_name: "Example Shipper",
+    sender_phone: "971500000001",
+    sender_address: "Warehouse 1, Al Quoz",
+    sender_city: "Dubai",
+    sender_country_code: "AE",
+    consignee_name: "Example Receiver",
+    consignee_phone: "971500000002",
+    consignee_address: "Building 1, Business Bay",
+    consignee_address_2: "Apartment 101",
+    consignee_city: "Dubai",
+    consignee_country_code: "AE",
+    consignee_area: "Business Bay",
+    consignee_landmark: "Near the main entrance",
+    pieces: "1",
+    weight_kg: "1.0",
+    description: "Parcel",
+    value: "100",
+    cod_amount: "100",
+    delivery_instructions: "Call on arrival",
+  } : countryCode === "CA" ? {
+    reference_number: "ORDER-1001", service_type: "standard", payment_type: "cod",
+    sender_name: "Example Shipper", sender_phone: "+14165550100", sender_address: "100 Warehouse Rd",
+    sender_address_2: "Unit 1", sender_city: "Toronto", sender_state_province: "ON", sender_postal_code: "M5V 2T6", sender_country_code: "CA",
+    consignee_name: "Jane Customer", consignee_phone: "+16475550123", consignee_address: "1 Cardiff Rd",
+    consignee_address_2: "Unit 606", consignee_city: "Toronto", consignee_state_province: "ON", consignee_postal_code: "M4P 0G2", consignee_country_code: "CA",
+    pieces: "1", weight_kg: "1.0", description: "Parcel", value: "49.99", cod_amount: "49.99", delivery_instructions: "Call on arrival",
+  } : { sender_country_code: countryCode, consignee_country_code: countryCode };
+  const csvCell = (value: string) => `"${value.replaceAll('"', '""')}"`;
+  return {
+    filename: isUae ? "uae-local-bulk-upload-template.csv" : countryCode === "CA" ? "canada-local-bulk-upload-template.csv" : `local-bulk-upload-template-${countryCode.toLowerCase()}.csv`,
+    csv: [headers.join(","), headers.map((header) => csvCell(sample[header] ?? "")).join(",")].join("\r\n"),
+  };
+}
+
 export const bulkUploadMaxBytes = 20 * 1024 * 1024;
 export const bulkUploadMaxRows = 5000;
 
@@ -76,7 +122,7 @@ export type BulkParseResult =
   | { ok: true; rows: ParsedBulkShipment[] }
   | { ok: false; message: string; errors: BulkRowError[] };
 
-type ParseOptions = { defaultCountryCode?: string; currency?: string };
+type ParseOptions = { defaultCountryCode?: string; currency?: string; allowedCountryCodes?: readonly string[] };
 
 function normalizeHeader(value: BulkCell | undefined) {
   return String(value ?? "")
@@ -176,11 +222,13 @@ export async function parseBulkShipmentFile(file: File, options: ParseOptions = 
     return { ok: false, message: error instanceof Error ? error.message : "The spreadsheet could not be read.", errors: [] };
   }
 
+  const defaultCountryCode = country(options.defaultCountryCode ?? "AE", "AE") || "AE";
+  const templateHeaders = defaultCountryCode === "AE" ? uaeBulkShipmentHeaders : bulkShipmentHeaders;
   const headerIndex = rawRows.slice(0, 10).findIndex((row) => {
     const values = new Set(row.map(normalizeHeader));
-    return bulkShipmentHeaders.filter((header) => header !== "value").every((header) => values.has(header) || (header === "description" && values.has("parcel_description")));
+    return templateHeaders.filter((header) => header !== "value").every((header) => values.has(header) || (header === "description" && values.has("parcel_description")));
   });
-  if (headerIndex === -1) return { ok: false, message: "The required universal header row was not found. Download a fresh template and keep the column names unchanged.", errors: [] };
+  if (headerIndex === -1) return { ok: false, message: "The required local shipment headers were not found. Download a fresh template for your company and keep the column names unchanged.", errors: [] };
 
   const headerMap = new Map<BulkHeader, number>();
   rawRows[headerIndex].forEach((value, index) => {
@@ -197,7 +245,6 @@ export async function parseBulkShipmentFile(file: File, options: ParseOptions = 
   if (!dataRows.length) return { ok: false, message: "The file has no shipment rows below the header.", errors: [] };
   if (dataRows.length > bulkUploadMaxRows) return { ok: false, message: `This file contains ${dataRows.length} shipments. Upload no more than ${bulkUploadMaxRows} at a time.`, errors: [] };
 
-  const defaultCountryCode = country(options.defaultCountryCode ?? "AE", "AE") || "AE";
   const currency = /^[A-Z]{3}$/.test(String(options.currency ?? "AED").toUpperCase()) ? String(options.currency).toUpperCase() : "AED";
   const errors: BulkRowError[] = [];
   const parsedRows: ParsedBulkShipment[] = [];
@@ -217,6 +264,7 @@ export async function parseBulkShipmentFile(file: File, options: ParseOptions = 
     const rowErrorStart = errors.length;
 
     optionalText(errors, row, "reference_number", referenceNumber, 80);
+    if (referenceNumber === "EXAMPLE-UAE-001") errors.push({ row, field: "reference_number", message: "Replace the UAE template example with your actual shipment details before uploading." });
     if (!serviceTypes.includes(serviceType as ServiceType)) errors.push({ row, field: "service_type", message: "Use same_day, next_day or standard." });
     if (!paymentTypes.includes(paymentType as PaymentType)) errors.push({ row, field: "payment_type", message: "Use cod or prepaid." });
 
@@ -238,6 +286,10 @@ export async function parseBulkShipmentFile(file: File, options: ParseOptions = 
     optionalText(errors, row, "consignee_state_province", value("consignee_state_province"), 120);
     optionalText(errors, row, "consignee_postal_code", value("consignee_postal_code"), 30);
     if (!consigneeCountry) errors.push({ row, field: "consignee_country_code", message: "Use a 2-letter country code such as CA, US or AE." });
+    if (options.allowedCountryCodes) {
+      if (senderCountry && !options.allowedCountryCodes.includes(senderCountry)) errors.push({ row, field: "sender_country_code", message: "This pickup country is not enabled for your courier company. Download its local template." });
+      if (consigneeCountry && !options.allowedCountryCodes.includes(consigneeCountry)) errors.push({ row, field: "consignee_country_code", message: "This delivery country is not enabled for your courier company. Download its local template." });
+    }
     if (["CA", "US"].includes(consigneeCountry) && !value("consignee_postal_code")) errors.push({ row, field: "consignee_postal_code", message: "Postal / ZIP code is required for CA and US shipments." });
     optionalText(errors, row, "consignee_area", value("consignee_area"), 120);
     optionalText(errors, row, "consignee_landmark", value("consignee_landmark"), 200);

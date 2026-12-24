@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireProfile } from "@/lib/auth";
 import { parseBulkShipmentFile, type BulkRowError } from "@/lib/bulk-shipments";
 import { buildShipmentAddress, geocodeAddress, geocodeInBatches } from "@/lib/google-maps";
+import { getLocalBulkMarket } from "@/lib/local-bulk-market";
 import { internalRoles } from "@/lib/roles";
 import { createClient } from "@/lib/supabase/server";
 
@@ -43,15 +44,11 @@ export async function importShipmentsAction(_previousState: BulkUploadState, for
   if (!(file instanceof File)) return { status: "error", message: "Choose an Excel or CSV file to upload.", errors: [], imported: [] };
 
   const supabase = await createClient();
-  const [{ data: settings }, { data: primaryCountry }, { data: zoneData }] = await Promise.all([
-    supabase.from("organization_settings").select("currency").eq("organization_id", profile.organization_id).maybeSingle(),
-    supabase.from("organization_countries").select("country_code").eq("organization_id", profile.organization_id).eq("is_primary", true).maybeSingle(),
-    supabase.from("service_zones").select("id,name,country_code,postal_prefix,city,is_active").eq("organization_id", profile.organization_id).eq("is_active", true),
-  ]);
+  const market = await getLocalBulkMarket(supabase, profile.organization_id).catch(() => null);
+  if (!market) return { status: "error", message: "Could not load your company’s local shipment market. Please try again.", errors: [], imported: [] };
+  const { data: zoneData } = await supabase.from("service_zones").select("id,name,country_code,postal_prefix,city,is_active").eq("organization_id", profile.organization_id).eq("is_active", true);
 
-  const currency = String(settings?.currency ?? "AED").toUpperCase();
-  const defaultCountryCode = String(primaryCountry?.country_code ?? "AE").toUpperCase();
-  const parsed = await parseBulkShipmentFile(file, { defaultCountryCode, currency });
+  const parsed = await parseBulkShipmentFile(file, market);
   if (!parsed.ok) return { status: "error", message: parsed.message, errors: parsed.errors, imported: [] };
 
   const internationalRows = parsed.rows.filter(({ shipment }) => shipment.sender_country_code !== shipment.consignee_country_code);
